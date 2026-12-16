@@ -1,4 +1,3 @@
-
 package com.ailearning.notificationservice.service;
 
 import com.ailearning.notificationservice.event.NotificationEvent;
@@ -10,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.UUID;
 
 @Service
 public class NotificationProcessingService {
@@ -18,32 +18,32 @@ public class NotificationProcessingService {
             LoggerFactory.getLogger(NotificationProcessingService.class);
 
     private final NotificationDelivery notificationDelivery;
-
     private final NotificationEmailDeliveryService emailDeliveryService;
 
     public NotificationProcessingService(
             NotificationDelivery notificationDelivery,
             NotificationEmailDeliveryService emailDeliveryService) {
-
         this.notificationDelivery = notificationDelivery;
         this.emailDeliveryService = emailDeliveryService;
     }
 
     public void process(NotificationEvent event) {
-
         if (event == null || !event.hasMinimumRequiredFields()) {
             throw new IllegalArgumentException(
                     "eventType and message are required"
             );
         }
 
-        String subject = (event.subject() == null ||
-                event.subject().isBlank())
+        String eventId = (event.eventId() == null || event.eventId().isBlank())
+                ? "evt-" + UUID.randomUUID()
+                : event.eventId();
+
+        String subject = (event.subject() == null || event.subject().isBlank())
                 ? "Notification: " + event.eventType()
                 : event.subject();
 
         Notification notification = new Notification(
-                event.eventId(),
+                eventId,
                 event.eventType(),
                 event.recipientId(),
                 event.recipientEmail(),
@@ -52,35 +52,25 @@ public class NotificationProcessingService {
                 Instant.now()
         );
 
-        // 1. Save or deliver using the existing delivery mechanism.
+        // 1. Persist or deliver in-app notification via configured NotificationDelivery.
         notificationDelivery.deliver(notification);
 
-        // 2. Send an email if a recipient email address is available.
-        if (event.recipientEmail() != null &&
-                !event.recipientEmail().isBlank()) {
-
-            emailDeliveryService.sendNotificationEmail(
-                    event.recipientEmail(),
-                    subject,
-                    event.message()
-            );
-
-            log.info(
-                    "Email notification sent through Email API. eventId={}",
-                    event.eventId()
-            );
-
+        // 2. Attempt email delivery via Email API without failing in-app delivery if Email API is offline.
+        if (event.recipientEmail() != null && !event.recipientEmail().isBlank()) {
+            try {
+                emailDeliveryService.sendNotificationEmail(
+                        event.recipientEmail(),
+                        subject,
+                        event.message()
+                );
+                log.info("Email notification sent through Email API. eventId={}", eventId);
+            } catch (Exception ex) {
+                log.warn("Email API delivery skipped/unavailable for eventId={}: {}", eventId, ex.getMessage());
+            }
         } else {
-            log.info(
-                    "Email delivery skipped because recipient email is missing. eventId={}",
-                    event.eventId()
-            );
+            log.info("Email delivery skipped because recipient email is missing. eventId={}", eventId);
         }
 
-        log.info(
-                "Notification handled. eventType={}, eventId={}",
-                event.eventType(),
-                event.eventId()
-        );
+        log.info("Notification handled. eventType={}, eventId={}", event.eventType(), eventId);
     }
 }
